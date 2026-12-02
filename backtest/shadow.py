@@ -300,7 +300,8 @@ async def run(broker: Any, now: datetime, *, with_account: bool) -> tuple[dict[s
     later = [d for d in sessions if d > last]
     if not later:
         raise ShadowError("the calendar does not reach the next session")
-    raw = await broker.daily_bars(list(SYMBOLS), decision.isoformat(), last.isoformat(), adjustment="all")
+    raw = await broker.daily_bars(list(SYMBOLS), decision.isoformat(), core_paper.session_close_instant(last),
+                                  adjustment="all")      # ending at the close: a date-only end is refused as recent data
     base = tier0_core.load_policy(DEFAULT_POLICY)
     results = build(parse_bars(raw), published, min(later), base)
     equity = Decimal(str((await broker.account())["equity"])) if with_account else None

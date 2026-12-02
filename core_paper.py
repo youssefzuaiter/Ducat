@@ -18,7 +18,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import ROUND_DOWN, ROUND_UP, Decimal
 from typing import Any, Final, Protocol
 from zoneinfo import ZoneInfo
@@ -47,6 +47,19 @@ class Snapshot:
     def digest(self) -> str:
         body = {k: (v.isoformat() if isinstance(v, date) else v) for k, v in asdict(self).items()}
         return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def session_close_instant(session: date) -> str:
+    """16:00 New York on ``session``, as an RFC 3339 UTC instant: where a decision's request for that session's daily
+    bar must end.
+
+    A date-only ``end`` means the end of that day, which on the day itself is in the future, and Alpaca's free plan
+    refuses SIP data from the last 15 minutes (``HTTP 403 subscription does not permit querying recent SIP data``).
+    Ending at the close is accepted from 16:15 on, and it never returns a partial bar: asked any earlier it fails,
+    which is the right way for a decision to fail. The first nightly run found this: every earlier plan had been
+    decided the next morning, so the same-day request had never run.
+    """
+    return datetime.combine(session, time(16, 0), NEW_YORK).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class SnapshotError(Exception):
@@ -81,7 +94,7 @@ async def read_snapshot(broker: Reads, policy: CorePolicy, session: date, *, for
             qty[p["symbol"]] = held
         elif held != 0:
             raise SnapshotError("foreign_position", f"{p['symbol']} is held but is not in the policy")
-    bars = await broker.daily_bars(list(policy.symbols), session.isoformat(), session.isoformat())
+    bars = await broker.daily_bars(list(policy.symbols), session.isoformat(), session_close_instant(session))
     closes: dict[str, Decimal] = {}
     for s in policy.symbols:
         day = [b for b in bars.get(s, []) if str(b["t"])[:10] == session.isoformat()]
