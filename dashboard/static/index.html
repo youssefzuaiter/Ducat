@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ducat</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="top">
+  <p class="mark">Ducat</p>
+  <p class="fresh" id="fresh" role="status">Reading…</p>
+</header>
+<main>
+  <section class="verdict" aria-labelledby="verdict">
+    <h1 id="verdict">Reading the trader…</h1>
+    <p id="verdict-detail"></p>
+  </section>
+
+  <section class="needs" id="needs" aria-labelledby="needs-h" hidden>
+    <h2 id="needs-h">Needs you</h2>
+    <ul id="needs-list"></ul>
+  </section>
+
+  <section class="balance" aria-labelledby="balance-h">
+    <div class="head">
+      <h2 id="balance-h">On the balance</h2>
+      <p class="figures" id="figures"></p>
+    </div>
+    <p class="note">Each coin is one holding. On the line, it is exactly its target share. Above, there is too much of it; below, too little. A rebalance puts every coin back on the line.</p>
+    <div class="beam" id="beam"></div>
+  </section>
+
+  <div class="pair">
+    <section aria-labelledby="why-h">
+      <h2 id="why-h">Why it is or isn’t trading</h2>
+      <div id="why"></div>
+    </section>
+    <section aria-labelledby="nights-h">
+      <h2 id="nights-h">Did it wake up?</h2>
+      <p class="note">At 00:30 the planner looks at the New York close. One mark per night, oldest first.</p>
+      <div class="nights" id="nights"></div>
+      <p id="nights-sum"></p>
+      <ul class="key" id="nights-key"></ul>
+    </section>
+  </div>
+
+  <section aria-labelledby="links-h">
+    <h2 id="links-h">What talks to what</h2>
+    <ul class="links" id="links"></ul>
+  </section>
+
+  <section aria-labelledby="shadow-h">
+    <h2 id="shadow-h">Your mix beside the alternatives</h2>
+    <p class="note" id="shadow-note"></p>
+    <div class="chart" id="chart"></div>
+    <div class="scroll"><table id="shadow-table"></table></div>
+  </section>
+
+  <section aria-labelledby="journal-h">
+    <h2 id="journal-h">The journal</h2>
+    <p class="note" id="journal-note"></p>
+    <ol class="journal" id="journal"></ol>
+  </section>
+</main>
+<footer>
+  <p>Paper money. This page only reads: approving, halting and raising cash stay signed commands in the terminal. It covers the long-term core. The news agent is a separate program on Render, and its trades appear in PFW.</p>
+</footer>
+<script src="/app.js"></script>
+</body>
+</html>
