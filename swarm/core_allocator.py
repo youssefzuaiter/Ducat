@@ -8,9 +8,11 @@ Once per session, after the close (``tier0_core.DECIDE_AFTER``, 16:20 New York, 
 4. sign the proposal (``CORE_PLAN_SECRET``) and send it. The router recomputes it independently and
    rejects any difference; this process has no way to place an order.
 
-Run it once per session, after 16:20 New York, e.g. a Kubernetes CronJob::
+Run it once per session, after 16:20 New York, e.g. a Kubernetes CronJob. Running it more often is safe and useful on a
+machine that is not always on: it always decides on the latest published close, sending the same decision twice changes
+nothing, and a close whose trading window is over is skipped::
 
-    python -m swarm.core_allocator               # today's session
+    python -m swarm.core_allocator               # the latest published close
     python -m swarm.core_allocator --session 2026-10-05
     python -m swarm.core_allocator --explain     # why the latest close does, or does not, make a plan; sends nothing
 
@@ -87,13 +89,6 @@ async def propose(alpaca: Any, http: httpx.AsyncClient, policy: tier0_core.CoreP
     return answer
 
 
-def default_session(now: datetime) -> date:
-    local = now.astimezone(NEW_YORK)
-    if local.time() < tier0_core.DECIDE_AFTER:
-        raise SystemExit(f"too early: decisions use published closes, after {tier0_core.DECIDE_AFTER} New York")
-    return local.date()
-
-
 async def run(alpaca: Any, http: httpx.AsyncClient, policy: tier0_core.CorePolicy, session: date,
               secret: str, *, explain_only: bool = False) -> int:
     """Decide and propose one session; the process's exit status. A weekend or a holiday is not an error, so a
@@ -111,7 +106,8 @@ async def run(alpaca: Any, http: httpx.AsyncClient, policy: tier0_core.CorePolic
 
 
 async def last_session(alpaca: Any, now: datetime) -> date:
-    """The latest close a decision can use right now (for ``--explain``, which may run before 16:20)."""
+    """The latest close a decision can use right now. Not "today's": a machine that was off at the scheduled minute
+    decides on the close it missed the next time it is on, which is how a quarter-end is not lost to one night."""
     today = now.astimezone(NEW_YORK).date()
     days = [date.fromisoformat(d["date"]) for d in await alpaca.calendar((today - timedelta(days=10)).isoformat(),
                                                                           today.isoformat())]
@@ -121,7 +117,29 @@ async def last_session(alpaca: Any, now: datetime) -> date:
     return last
 
 
-async def main_async(session: date | None, explain_only: bool = False) -> int:
+async def window_passed(alpaca: Any, session: date, now: datetime) -> date | None:
+    """The session a plan for ``session``'s close would trade at, if its submit window is already over; else None.
+    Such a plan would be born expired: the journal would record an incident that is only a late start."""
+    days = [date.fromisoformat(d["date"]) for d in await alpaca.calendar(session.isoformat(),
+                                                                          (session + timedelta(days=10)).isoformat())]
+    following = min((d for d in days if d > session), default=None)
+    if following is None:
+        return None                                      # read_snapshot reports the missing session itself
+    return following if now > datetime.combine(following, tier0_core.SUBMIT_UNTIL, NEW_YORK) else None
+
+
+async def wait_for_router(http: httpx.AsyncClient, *, tries: int = 13, pause: float = 10.0) -> None:
+    """At login this and the router start together. Two minutes is ample; after that the caller's own request fails
+    and says so."""
+    for _ in range(tries - 1):
+        try:
+            await http.get("/health")
+            return
+        except httpx.TransportError:
+            await asyncio.sleep(pause)
+
+
+async def main_async(session: date | None, explain_only: bool = False, *, now: datetime | None = None) -> int:
     policy = tier0_core.load_policy(Path(os.getenv("CORE_POLICY_PATH", str(DEFAULT_POLICY))))
     problems = tier0_core.violations(policy)
     if problems:
@@ -132,8 +150,15 @@ async def main_async(session: date | None, explain_only: bool = False) -> int:
     alpaca = AsyncAlpaca(os.environ["CORE_ALPACA_KEY_ID"], os.environ["CORE_ALPACA_SECRET_KEY"])
     try:
         async with httpx.AsyncClient(base_url=router_url, timeout=60.0) as http:
-            now = datetime.now(UTC)
-            chosen = session or (await last_session(alpaca, now) if explain_only else default_session(now))
+            now = now or datetime.now(UTC)
+            chosen = session or await last_session(alpaca, now)
+            if session is None and not explain_only:
+                late = await window_passed(alpaca, chosen, now)
+                if late is not None:
+                    print(json.dumps({"status": "skipped", "reason": f"the {chosen} close would trade at the {late} open, "
+                                      f"which has passed; the next decision is after {tier0_core.DECIDE_AFTER:%H:%M} New York"}))
+                    return 0
+            await wait_for_router(http)
             return await run(alpaca, http, policy, chosen, secret, explain_only=explain_only)
     except httpx.HTTPError as exc:
         # The router is down or unreachable: nothing was proposed. The schedule's next attempt can still make

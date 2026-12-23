@@ -90,6 +90,7 @@ re-checks its own hash chain on every page load.
 | Each evening | Nothing. The Allocator runs by itself; you hear from ntfy only if something needs you. |
 | Quarter-end | A rebalance is proposed. Under $3,000 traded it runs by itself; over that it waits for `core_ctl approve`. |
 | Weekly | `core_ctl status`, or open `/health`: an empty `attention` list is the all-clear. |
+| Whenever you want to look | `./.venv/bin/python -m dashboard`, then <http://127.0.0.1:8095>: what it is waiting for, what needs you, the holdings, whether the planner ran each night, what talks to what, and the journal. This machine only, and it can only read. |
 | Whenever you wonder why | `./.venv/bin/python -m swarm.core_allocator --explain` says, in sentences, why the latest close does or does not make a plan (which rule looked, each holding's gap, each leg's reason, whether it needs you). It sends nothing. Every nightly run also writes the same text to `~/Library/Logs/pfw-core-allocator.log` after `why:`. |
 | Monthly | `./.venv/bin/python -m backtest.paper_report --out reports/2026-11.md`. Read *Incidents*; the reading rules are printed at its top. |
 | Daily | Back up `core-state/` (three small files: the journal, the plan state, the kill switch). It is the record the report is built from, and a lost disk loses it. |
@@ -110,6 +111,11 @@ re-checks its own hash chain on every page load.
 | **The execution loop keeps failing** | Three ticks in a row (45 s) failed; repeats hourly. | Check Alpaca's status and the host's log. Orders are at-most-once by client id, so retries are safe. |
 | **The website mirror has not updated for 30 minutes** | `GET /health` lists it under `attention`; `pfw_sync.last_error` says why. `HTTP 403`: `WEBHOOK_SECRET` differs between here and PFW. `HTTP 503 paper_trading_user_unresolved`: PFW's `PAPER_TRADING_USER_EMAIL` matches no user. `HTTP 503 core_mirror_unavailable`: PFW's `core_agent_mirror` migration has not been applied. `HTTP 404`: PFW has not deployed the route yet. `chain_conflict`: PFW holds a different history for an entry (the journal was restored from an older copy, or PFW's data was changed). | Trading is unaffected, and nothing is lost: the journal is the outbox. Fix the cause and it catches up by itself. For `chain_conflict`, compare `core-state/core-journal.jsonl` with the website's journal before changing anything. |
 | **The journal failed its integrity check** | An entry was altered, removed, or the files are from different times. **Trading is disabled until this is resolved.** | **Do not delete anything.** Copy `core-state/` aside, compare with your backup, and see whether the damage is the last entry (a restore fixes it) or the middle (investigate). |
+
+**A night the machine was off.** The Allocator decides on the latest published close whenever it runs, as long as that
+close's 09:20-09:27 window is still ahead; sending the same decision twice changes nothing. So with `RunAtLoad` in its
+launch agent it catches up at the next login. This matters most at a quarter's end: after the 2026-12-31 close the next
+nights are a holiday and a weekend, and a close nobody planned for is not picked up by a later one.
 
 **The watchdog.** `com.pfw.core-watchdog` (launchd, weekdays 16:00 Istanbul, which is 08:00 New York in winter and
 09:00 in summer, before the window either way) runs `python -m risk_router.core_watchdog`. It reads `/health` and is
