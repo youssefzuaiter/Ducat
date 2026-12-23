@@ -30,7 +30,7 @@ function needs(s) {
   if (bad.length && next) {
     const failed = bad.filter((n) => n.state === "failed").length;
     out.push([`The planner did not finish on ${bad.length} of the last ${recent.length} trading nights`,
-      `${failed ? `${failed} failed. ` : ""}${bad.length > failed ? `Its log is empty for ${failed ? "the rest" : "those nights"}, which usually means this Mac was off or asleep at 00:30. ` : ""}The run that matters is 00:30 on ${day(next.decide_at)}. If it is missed, run this in the paper-trader folder before ${hour(next.opens_at)} on ${day(next.trades_on)}.`,
+      `${failed ? `${failed} failed. ` : ""}${bad.length > failed ? `Its log is empty for ${failed ? "the rest" : "those nights"}, which usually means this Mac was off or asleep at 00:30. ` : ""}The run that matters is 00:30 on ${day(next.decide_at)}. ${s.catches_up ? `If this Mac is off then, the planner catches up when it next starts, as long as that is before ${hour(next.opens_at)} on ${day(next.trades_on)}. By hand, in the paper-trader folder:` : `If it is missed, run this in the paper-trader folder before ${hour(next.opens_at)} on ${day(next.trades_on)}.`}`,
       `./.venv/bin/python -m swarm.core_allocator --session ${next.decided_on}`]);
   }
   if (s.pfw.enabled && s.pfw.failures > 2) out.push(["The PFW website is not getting updates",
@@ -86,7 +86,7 @@ function drawLinks(s) {
   const r = s.router, up = !r.error, last = tradingNights(s.nights.allocator).at(-1), p = s.pfw;
   const ago = (iso) => iso ? `last answer ${day(iso)} ${hour(iso)}` : "no answer since the router started";
   const rows = [
-    ["Planner", "Router", "At 00:30 it proposes a plan, or none, and signs it. The router redoes the sum and refuses any difference.", last ? (last.state === "ok" ? ["Working", "", 1] : ["Not running", `last trading night ${day(last.night)}: ${STATES[last.state][1].toLowerCase()}`, 0]) : ["No record", "", 0]],
+    ["Planner", "Router", (s.catches_up ? "At 00:30, and whenever this Mac starts," : "At 00:30") + " it proposes a plan, or none, and signs it. The router redoes the sum and refuses any difference.", last ? (last.state === "ok" ? ["Working", "", 1] : ["Not running", `last trading night ${day(last.night)}: ${STATES[last.state][1].toLowerCase()}`, 0]) : ["No record", "", 0]],
     ["Router", "Alpaca", "The only part that can place an order: limit orders, 09:20–09:27 New York, within fixed caps.", up ? [r.trading_enabled ? "Ready" : "Disabled", r.tick ? `checked ${Math.round(r.tick.last_age_seconds)} s ago` : "", r.trading_enabled] : ["Router down", "", 0]],
     ["Router", "PFW", "Every new journal line as it is written, its status every 5 minutes and the account hourly. Each message is signed with a secret both sides hold, and PFW checks it before storing a copy.", !up ? ["Unknown", "the router is down", 0] : !p.enabled ? ["Off", "", 0] : p.failures ? ["Not connected", `${p.sent} of ${s.journal.entries} entries sent; ${ago(p.last_success_at)}`, 0] : ["Connected", `${p.sent} of ${s.journal.entries} entries sent`, 1]],
     ["PFW", "Router", "Nothing, on purpose. The website holds no key to the router, so a stolen login there cannot approve, halt or trade.", ["No path exists", "", 1]],

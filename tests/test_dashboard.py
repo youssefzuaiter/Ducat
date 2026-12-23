@@ -137,17 +137,24 @@ LOG = """too early: decisions use published closes, after 16:20:00 New York
 Traceback (most recent call last):
 risk_router.alpaca_async.AlpacaError: HTTP 403
 2026-12-17 00:30:01,000 INFO    httpx: HTTP Request: GET calendar
-{"http_status": 200, "status": "no_plan"}
+{
+ "http_status": 200,
+ "status": "no_plan"
+}
+2026-12-17 19:00:01,000 INFO    httpx: HTTP Request: GET calendar
+{"status": "skipped", "reason": "the window has passed"}
 2026-12-18 00:38:33,000 INFO    httpx: HTTP Request: GET account
 2026-12-18 00:55:37,000 ERROR   swarm.core_allocator: could not reach the core router
 2026-12-21 00:30:03,496 INFO    httpx: HTTP Request: GET calendar
 {"status": "skipped", "reason": "2026-12-20 is not a trading session"}
+2026-12-22 19:00:03,496 INFO    httpx: HTTP Request: GET calendar
+{"status": "skipped", "reason": "the window has passed"}
 """
 
 
 def test_a_log_says_what_each_night_came_to() -> None:
     assert c.job_nights(LOG) == {date(2026, 12, 16): "failed", date(2026, 12, 17): "ok", date(2026, 12, 18): "failed",
-                                 date(2026, 12, 21): "no session"}
+                                 date(2026, 12, 21): "skipped", date(2026, 12, 22): "skipped"}
 
 
 @pytest.mark.asyncio
@@ -155,6 +162,7 @@ async def test_a_silent_trading_night_is_missed_and_a_silent_weekend_is_not(tmp_
     (tmp_path / "pfw-core-allocator.log").write_text(LOG)
     rows = {r["night"]: r["state"] for r in (await c.collect(sources(tmp_path)))["nights"]["allocator"]}
     assert rows["2026-12-17"] == "ok" and rows["2026-12-18"] == "failed"
+    assert rows["2026-12-22"] == "missed", "it started, but too late for that session"
     assert rows["2026-12-19"] == "missed", "00:30 on Saturday in Istanbul is Friday's New York close"
     assert rows["2026-12-20"] == rows["2026-12-21"] == "no session"
 
@@ -184,3 +192,12 @@ async def test_a_real_journal_is_shown_newest_first_and_not_touched(tmp_path: Pa
 def test_a_tampered_journal_is_said_to_be(tmp_path: Path) -> None:
     (tmp_path / core_sync.JOURNAL_FILE).write_text('{"at":"2026-10-03T09:00:00+00:00","event":"started","prev":"wrong"}\n')
     assert c.journal(sources(tmp_path))["chain_ok"] is False
+
+
+def test_the_page_knows_whether_the_planner_catches_up(tmp_path: Path) -> None:
+    import plistlib
+    src = sources(tmp_path)
+    src.agents_dir = tmp_path
+    assert c.catches_up(src) is False
+    (tmp_path / "com.pfw.core-allocator.plist").write_bytes(plistlib.dumps({"RunAtLoad": True}))
+    assert c.catches_up(src) is True

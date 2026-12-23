@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import json
+import plistlib
 import re
 import time as clock
 from collections.abc import Awaitable, Callable
@@ -57,6 +58,7 @@ class Sources:
     shadow_dir: Path
     log_dir: Path
     router_url: str
+    agents_dir: Path = Path.home() / "Library" / "LaunchAgents"
     transport: httpx.AsyncBaseTransport | None = None
     now: Callable[[], datetime] = lambda: datetime.now(UTC).astimezone()
     _cache: dict[str, tuple[float, Any]] = field(default_factory=dict)
@@ -145,22 +147,31 @@ _STAMP = re.compile(r"^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2}):\d{2},\d+ ")
 
 
 def job_nights(log: str) -> dict[date, str]:
-    """What each night's run came to, from the job's own log: ``ok``, ``failed`` or ``no session``. A traceback carries
-    no time of its own and belongs to the last dated line above it."""
-    nights: dict[date, str] = {}
-    current: date | None = None
+    """What each date's runs came to, from the job's own log: ``ok`` if any of them finished, else ``failed``, else
+    ``skipped``. A traceback carries no time of its own and belongs to the last dated line above it; a run that stops
+    without saying how it ended did not finish."""
+    seen: dict[date, set[str]] = {}
+    current: set[str] | None = None
     for line in log.splitlines():
         stamp = _STAMP.match(line)
         if stamp:
-            current = date.fromisoformat(stamp.group(1))
-            nights.setdefault(current, "ok")
+            current = seen.setdefault(date.fromisoformat(stamp.group(1)), set())
         if current is None:
             continue
-        if line.startswith("Traceback") or " ERROR " in line:
-            nights[current] = "failed"
-        elif '"status": "skipped"' in line and nights[current] == "ok":
-            nights[current] = "no session"
-    return nights
+        if '"http_status": 200' in line or "daily values written" in line:
+            current.add("ok")
+        elif '"status": "skipped"' in line:
+            current.add("skipped")
+    return {day: "ok" if "ok" in ends else "skipped" if "skipped" in ends else "failed" for day, ends in seen.items()}
+
+
+def catches_up(src: Sources) -> bool:
+    """Whether the planner also runs when this machine starts, so a night it was off is made up for."""
+    try:
+        with (src.agents_dir / "com.pfw.core-allocator.plist").open("rb") as handle:
+            return bool(plistlib.load(handle).get("RunAtLoad"))
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return False
 
 
 def nightly(src: Sources, sessions: set[date] | None) -> dict[str, Any]:
@@ -185,6 +196,7 @@ def nightly(src: Sources, sessions: set[date] | None) -> dict[str, Any]:
                 state = "no session"
             else:
                 state = ran.get(night, "missed")
+                state = "missed" if state == "skipped" else state     # it started too late for that session
             rows.append({"night": night.isoformat(), "session": session.isoformat(), "state": state})
         out[name] = rows
     return out
@@ -273,4 +285,5 @@ async def collect(src: Sources) -> dict[str, Any]:
     shadow = shadow_days(src)
     return {"now": src.now().isoformat(), "router": health, "account": acct, "decision": choice, "journal": book,
             "pfw": pfw_link(src, health, book.get("entries")),
-            "nights": nightly(src, {date.fromisoformat(s) for s in sessions} if sessions else None), "shadow": shadow}
+            "nights": nightly(src, {date.fromisoformat(s) for s in sessions} if sessions else None), "shadow": shadow,
+            "catches_up": catches_up(src)}
